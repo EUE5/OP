@@ -1273,18 +1273,27 @@ local hum=AK:WaitForChild("Humanoid",10)
 local FX=hum and hum:WaitForChild("Animator",10)
 local BU=-math.huge
 if FX then
+local GI={}
+local function GK(d)
+if SET.reloadSkip and d:IsA("Animation") then GI[d.AnimationId]=true d:Destroy() end
+end
+local function GS(t)
+if not t:IsA("Tool") or t.Name~=BA then return end
+for _,d in ipairs(t:GetDescendants()) do GK(d) end
+t.DescendantAdded:Connect(GK)
+end
+for _,t in ipairs(AK:GetChildren()) do GS(t) end
+AK.ChildAdded:Connect(GS)
+local GB=E:FindFirstChild("Backpack")
+if GB then
+for _,t in ipairs(GB:GetChildren()) do GS(t) end
+GB.ChildAdded:Connect(GS)
+end
 FX.AnimationPlayed:Connect(function(Ac)
-if not SET.reloadSkip or Ac.Priority~=Enum.AnimationPriority.Action then return end
-local EK,Em=false,false
-for _,t in ipairs(AK:GetChildren()) do
-if t:IsA("Tool") then
-if t.Name==BA then EK=true else Em=true end
-end
-end
-local EL=(os.clock() - BU<=Cx) and not Em
-if EK or EL then
-Ac:Stop()
-end
+if not SET.reloadSkip then return end
+local id=Ac.Animation and Ac.Animation.AnimationId
+local n=Ac.Name:lower()
+if (id and GI[id]) or n:find("gun") or n:find("shoot") then Ac:Stop(0) end
 end)
 end
 AK.ChildAdded:Connect(function(FY)
