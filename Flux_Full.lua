@@ -262,6 +262,7 @@ noRetarget=false,
 slCur=false,
 fog=false,
 oldShiftlock=false,
+mouseSync=true,
 allowBombs=true,
 broom=false,
 moveUi=false,
@@ -1372,6 +1373,27 @@ CB=os.clock()
 end
 end)
 end
+do
+local ugs
+pcall(function() ugs=UserSettings():GetService("UserGameSettings") end)
+BR.slRel=function()
+if UIS.MouseBehavior==Enum.MouseBehavior.LockCenter then return true end
+if not ugs then return false end
+local ok,rt=pcall(function() return ugs.RotationType end)
+return ok and rt==Enum.RotationType.CameraRelative
+end
+local msOn=false
+AB.RenderStepped:Connect(function()
+if not SET.mouseSync or not ugs or not UIS.MouseEnabled then return end
+if BR.slRel() then
+if UIS.MouseBehavior~=Enum.MouseBehavior.LockCenter then UIS.MouseBehavior=Enum.MouseBehavior.LockCenter end
+msOn=true
+elseif msOn then
+msOn=false
+if UIS.MouseBehavior==Enum.MouseBehavior.LockCenter then UIS.MouseBehavior=Enum.MouseBehavior.Default end
+end
+end)
+end
 local GJ=Vector3.new(1.2,0.8,0)
 local Br=false
 AB.RenderStepped:Connect(function()
@@ -1380,7 +1402,7 @@ local AD=C.Character
 local hum=AD and AD:FindFirstChildOfClass("Humanoid")
 if not hum then return end
 if SET.oldShiftlock then
-hum.CameraOffset=(UIS.MouseBehavior==Enum.MouseBehavior.LockCenter) and GJ or Vector3.zero
+hum.CameraOffset=BR.slRel() and GJ or Vector3.zero
 Br=true
 elseif Br then
 hum.CameraOffset=Vector3.zero
@@ -4737,7 +4759,7 @@ Ab["Old Shift"]=function()
 table.insert(FV,AB.RenderStepped:Connect(function()
 local AD=C.Character
 if not AD or not AD:FindFirstChild("Humanoid") then return end
-AD.Humanoid.CameraOffset=(Cc.MouseBehavior==Enum.MouseBehavior.LockCenter) and If or FW
+AD.Humanoid.CameraOffset=BR.slRel() and If or FW
 end))
 end
 AV["Old Shift"]=function()
@@ -5241,7 +5263,7 @@ if C.Character then JR(C.Character) end
 table.insert(Cq,C.CharacterAdded:Connect(JR))
 table.insert(Cq,AB.RenderStepped:Connect(function()
 if not BF["2024 Shift"] or not At then return end
-if Cc.MouseBehavior==Enum.MouseBehavior.LockCenter then
+if BR.slRel() then
 if not CJ then
 CJ=true
 At.CameraOffset=Vector3.new(1.0,0.4,0)
@@ -6743,6 +6765,7 @@ local Ja={
 {key="noRetarget",name="Disable Retargeting",desc="",onChange=function() CV() end},
 {group="Camera"},
 {key="oldShiftlock",name="Old Shiftlock",desc=""},
+{key="mouseSync",name="Shift Lock: Mouse Sync (button / mouse / Shift key)",desc=""},
 {key="slCur",name="Shift Lock Cursor",desc="",onChange=function(v) task.defer(BR.slApply) end},
 {custom="slCursor"},
 {custom="slPresets"},
