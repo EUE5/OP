@@ -299,6 +299,11 @@ oEmote=false,
 oBody=false,
 oQ20=false,
 oQ23=false,
+defBag=false,
+oVoiceW=false,
+oVoiceG=false,
+oOG23=false,
+oOG2224=false,
 oAnim=false,
 oShiftOld=false,
 oShift23=false,
@@ -4724,6 +4729,907 @@ for l,b in pairs(BR.q23L) do if l and l.Parent then l.Brightness=b end end
 BR.q23L={}
 end
 end
+-- Voice 2023 bubble (white / gray), ported from chat_e_camera files; local only
+function BR.voice23Make(VOICE_RAW_ASSET_ID, TAG)
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local Workspace = game:GetService("Workspace")
+	local Player = Players.LocalPlayer
+	local charConns = {}
+	local charAddedConn = nil
+	local activeAnchor = nil
+	local activeBillboard = nil
+	local isEnabled = true
+	local spawnToken = 0
+	local RENDER_BIND_NAME = "CustomVoice2023Step" .. TAG
+
+	local VOICE_IMAGE_URI = "rbxthumb://type=Asset&id=" .. VOICE_RAW_ASSET_ID .. "&w=420&h=420"
+
+	-- CONFIGURAÇÕES
+	local BASE_HEIGHT_FROM_HRP = 3.00           -- altura base acima do HRP
+	local HEAD_MIN_CLEARANCE = 1.45             -- distância mínima garantida acima do centro da Head
+	local JUMP_EXTRA_LIFT = 0.0                -- subida curta só na impulsão do pulo (0 para tirar)
+	local MAX_HEIGHT_ABOVE_HRP = BASE_HEIGHT_FROM_HRP + 0.35
+	local BUBBLE_SIZE = UDim2.new(0, 240, 0, 96) -- tamanho fixo em pixels na tela
+	local CAMERA_FRONT_BIAS = 0.25
+	local MAX_VIEW_DISTANCE = 65
+
+	local function cleanupCharacterVoice()
+		pcall(function()
+			RunService:UnbindFromRenderStep(RENDER_BIND_NAME)
+		end)
+
+		for _, c in ipairs(charConns) do
+			pcall(function() c:Disconnect() end)
+		end
+		charConns = {}
+
+		if activeBillboard then
+			pcall(function() activeBillboard:Destroy() end)
+			activeBillboard = nil
+		end
+
+		if activeAnchor then
+			pcall(function() activeAnchor:Destroy() end)
+			activeAnchor = nil
+		end
+
+		for _, obj in ipairs(Workspace:GetChildren()) do
+			if obj.Name == ("CustomVoiceBubbleAnchor" .. TAG) then
+				pcall(function() obj:Destroy() end)
+			end
+		end
+	end
+
+	local function cleanupAllVoice()
+		spawnToken = spawnToken + 1
+		if charAddedConn then
+			pcall(function() charAddedConn:Disconnect() end)
+			charAddedConn = nil
+		end
+		cleanupCharacterVoice()
+	end
+
+	local function isTargetVisible(camera, targetPos, character)
+		if not camera or not character then
+			return false
+		end
+
+		local camPos = camera.CFrame.Position
+		local toTarget = targetPos - camPos
+		local dist = toTarget.Magnitude
+
+		if dist <= 0.1 or dist > MAX_VIEW_DISTANCE then
+			return false
+		end
+
+		local viewportPoint, onScreen = camera:WorldToViewportPoint(targetPos)
+		local vpSize = camera.ViewportSize
+		if not onScreen then
+			return false
+		end
+		if viewportPoint.X < 0 or viewportPoint.X > vpSize.X or viewportPoint.Y < 0 or viewportPoint.Y > vpSize.Y then
+			return false
+		end
+
+		local rayParams = RaycastParams.new()
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		rayParams.FilterDescendantsInstances = { character }
+		rayParams.IgnoreWater = true
+
+		local result = Workspace:Raycast(camPos, toTarget, rayParams)
+		if result and result.Instance then
+			if result.Instance.Transparency < 0.9 and result.Instance.CanCollide then
+				return false
+			end
+		end
+
+		return true
+	end
+
+	local function voice2023Create(char)
+		if not isEnabled or not char then
+			return
+		end
+
+		spawnToken = spawnToken + 1
+		local myToken = spawnToken
+
+		cleanupCharacterVoice()
+
+		local hrp = char:WaitForChild("HumanoidRootPart", 10)
+		local hum = char:WaitForChild("Humanoid", 10)
+		local head = char:FindFirstChild("Head")
+		if not hrp or not hum or not isEnabled or myToken ~= spawnToken then
+			return
+		end
+
+		RunService.Heartbeat:Wait()
+		if not isEnabled or myToken ~= spawnToken or not char.Parent or not hrp.Parent or not hum.Parent then
+			return
+		end
+
+		head = head or char:FindFirstChild("Head")
+		local startY = hrp.Position.Y + BASE_HEIGHT_FROM_HRP
+		if head then
+			startY = math.max(startY, head.Position.Y + HEAD_MIN_CLEARANCE)
+		end
+		local startPos = Vector3.new(hrp.Position.X, startY, hrp.Position.Z)
+
+		local anchor = Instance.new("Part")
+		anchor.Name = ("CustomVoiceBubbleAnchor" .. TAG)
+		anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+		anchor.Transparency = 1
+		anchor.Anchored = true
+		anchor.CanCollide = false
+		anchor.CanTouch = false
+		anchor.CanQuery = false
+		anchor.Position = startPos
+		anchor.Parent = Workspace
+		activeAnchor = anchor
+
+		local billboard = Instance.new("BillboardGui")
+		billboard.Name = "CustomVoiceBubble"
+		billboard.Size = BUBBLE_SIZE
+		billboard.MaxDistance = MAX_VIEW_DISTANCE
+		billboard.StudsOffset = Vector3.new(0, 0, 0)
+		billboard.AlwaysOnTop = false
+		billboard.Active = true
+		billboard.Enabled = true
+		billboard.Adornee = anchor
+		billboard.Parent = anchor
+		activeBillboard = billboard
+
+		local button = Instance.new("ImageButton")
+		button.Name = "VoiceBubbleButton"
+		button.Size = UDim2.new(1, 0, 1, 0)
+		button.Position = UDim2.new(0, 0, 0, 0)
+		button.BackgroundTransparency = 1
+		button.BorderSizePixel = 0
+		button.Image = VOICE_IMAGE_URI
+		button.ImageColor3 = Color3.fromRGB(255, 255, 255)
+		button.ScaleType = Enum.ScaleType.Fit
+		button.AutoButtonColor = true
+		button.Active = true
+		button.Selectable = true
+		button.Parent = billboard
+
+		local isMuted = true
+		local function toggleVisualState()
+			isMuted = not isMuted
+			button.ImageColor3 = isMuted
+				and Color3.fromRGB(255, 255, 255)
+				or Color3.fromRGB(120, 235, 165)
+		end
+
+		table.insert(charConns, button.MouseButton1Click:Connect(toggleVisualState))
+		table.insert(charConns, button.TouchTap:Connect(toggleVisualState))
+
+		table.insert(charConns, hum.Died:Connect(function()
+			if myToken == spawnToken then
+				cleanupCharacterVoice()
+			end
+		end))
+
+		local smoothY = startPos.Y
+
+		RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
+			if not isEnabled or myToken ~= spawnToken or not char.Parent or not hrp.Parent or not hum.Parent or not anchor.Parent or not billboard.Parent then
+				cleanupCharacterVoice()
+				return
+			end
+
+			local clampedDt = math.min(dt, 0.05)
+			local state = hum:GetState()
+			local velY = hrp.AssemblyLinearVelocity.Y
+
+			local lift = (state == Enum.HumanoidStateType.Jumping and velY > 2) and JUMP_EXTRA_LIFT or 0
+			local targetY = hrp.Position.Y + BASE_HEIGHT_FROM_HRP + lift
+
+			local isInAir = (state == Enum.HumanoidStateType.Freefall or state == Enum.HumanoidStateType.Jumping)
+			local followSpeed = isInAir and 12 or 16
+			local alpha = 1 - math.exp(-followSpeed * clampedDt)
+			smoothY = smoothY + (targetY - smoothY) * alpha
+
+			local currentHead = head and head.Parent and head or char:FindFirstChild("Head")
+			if currentHead then
+				local minHeadY = currentHead.Position.Y + HEAD_MIN_CLEARANCE
+				if smoothY < minHeadY then
+					smoothY = minHeadY
+				end
+			end
+
+			local maxHrpY = hrp.Position.Y + MAX_HEIGHT_ABOVE_HRP
+			if smoothY > maxHrpY then
+				smoothY = maxHrpY
+			end
+
+			local currentPos = Vector3.new(hrp.Position.X, smoothY, hrp.Position.Z)
+
+			local camera = Workspace.CurrentCamera
+			local visible = isTargetVisible(camera, currentPos, char)
+			billboard.Enabled = visible
+
+			if visible and camera then
+				local towardCam = camera.CFrame.Position - currentPos
+				if towardCam.Magnitude > 0.01 then
+					anchor.Position = currentPos + towardCam.Unit * CAMERA_FRONT_BIAS
+				else
+					anchor.Position = currentPos
+				end
+			else
+				anchor.Position = currentPos
+			end
+		end)
+	end
+
+	local function startVoice2023()
+		if not Player then
+			return
+		end
+
+		isEnabled = true
+		cleanupAllVoice()
+
+		if Player.Character then
+			task.spawn(voice2023Create, Player.Character)
+		end
+
+		charAddedConn = Player.CharacterAdded:Connect(function(newChar)
+			if isEnabled then
+				task.spawn(voice2023Create, newChar)
+			end
+		end)
+	end
+		return { start = startVoice2023, stop = function() isEnabled = false cleanupAllVoice() end }
+end
+BR.v23 = {}
+function BR.v23reg(key, id, tag)
+	BR.oldFx[key] = function(on)
+		if BR.v23[key] then pcall(BR.v23[key].stop) BR.v23[key] = nil end
+		if on then
+			BR.v23[key] = BR.voice23Make(id, tag)
+			BR.v23[key].start()
+		end
+	end
+end
+BR.v23reg("oVoiceW", "137268795318668", "W")
+BR.v23reg("oVoiceG", "94409476107327", "G")
+-- Quality OG 2023 / 2022-2024 (per map lighting), ported from panelqualitysog
+function BR.ogPort()
+	local Lighting = game:GetService("Lighting")
+	local Workspace = game:GetService("Workspace")
+	local function createOGController(label, runner)
+		return {
+			Label = label,
+			Enabled = false,
+			_lighting = nil,
+			_shadows = {},
+			_lights = {},
+
+			_capture = function(self)
+				self._lighting = {
+					Technology = Lighting.Technology,
+					Brightness = Lighting.Brightness,
+					ClockTime = Lighting.ClockTime,
+					GeographicLatitude = Lighting.GeographicLatitude,
+					GlobalShadows = Lighting.GlobalShadows,
+				}
+				table.clear(self._shadows)
+				table.clear(self._lights)
+
+				for _, o in ipairs(Workspace:GetDescendants()) do
+					if o:IsA("BasePart") then
+						self._shadows[o] = o.CastShadow
+					elseif o:IsA("Light") then
+						self._lights[o] = {
+							Brightness = o.Brightness,
+							Color = o.Color,
+							Enabled = o.Enabled,
+						}
+					end
+				end
+			end,
+
+			_restore = function(self)
+				if BR.ogConn then pcall(function() BR.ogConn:Disconnect() end) BR.ogConn = nil end
+				for _, c in ipairs(Lighting:GetChildren()) do
+					if (c:IsA("ColorCorrectionEffect") and c.Name == "OldLightRetro")
+						or (c:IsA("ColorGradingEffect") and c.Name == "OldLightGrading") then
+						c:Destroy()
+					end
+				end
+
+				local s = self._lighting
+				if s then
+					pcall(function()
+						Lighting.Technology = s.Technology
+						Lighting.Brightness = s.Brightness
+						Lighting.ClockTime = s.ClockTime
+						Lighting.GeographicLatitude = s.GeographicLatitude
+						Lighting.GlobalShadows = s.GlobalShadows
+					end)
+				end
+
+				for part, shadow in pairs(self._shadows) do
+					if part and part.Parent then
+						pcall(function() part.CastShadow = shadow end)
+					end
+				end
+
+				for light, data in pairs(self._lights) do
+					if light and light.Parent then
+						pcall(function()
+							light.Brightness = data.Brightness
+							light.Color = data.Color
+							light.Enabled = data.Enabled
+						end)
+					end
+				end
+
+				table.clear(self._shadows)
+				table.clear(self._lights)
+			end,
+
+			SetEnabled = function(self, state)
+				if self.Enabled == state then return end
+				self.Enabled = state
+
+				if state then
+					self:_capture()
+					getgenv().OldLightAtivo = true
+					task.spawn(function()
+						local ok, err = pcall(runner)
+						if not ok then
+							warn("[" .. self.Label .. "] erro:", err)
+						end
+					end)
+				else
+					getgenv().OldLightAtivo = false
+					self:_restore()
+				end
+			end,
+		}
+	end
+	local function runQualityOG2023()
+		local MAP_PRESETS = {
+			["Bank 2"]            = {L = 45,  C = 20,  X = 58, Y = 76, Z = 15},
+			["Biolab"]            = {L = 55,  C = 15,  X = 58, Y = 76, Z = 60},
+			["Factory"]           = {L = 45,  C = 100, X = 58, Y = 76, Z = 100},
+			["Hospital 3"]        = {L = 41,  C = 0,   X = 58, Y = 76, Z = 55},
+			["Hotel 2"]           = {L = 15,  C = 13,  X = 58, Y = 75, Z = 33},
+			["House 2"]           = {L = 14,  C = 66,  X = 58, Y = 76, Z = 57},
+			["Mansion 2"]         = {L = 20,  C = 0,   X = 58, Y = 76, Z = 55},
+			["Mil Base"]          = {L = 10,  C = 30,  X = 58, Y = 76, Z = 100},
+			["Office 3"]          = {L = 0,   C = 0,   X = 58, Y = 76, Z = 73},
+			["Police Station"]    = {L = 66,  C = 0,   X = 58, Y = 76, Z = 12},
+			["Research Facility"] = {L = 30,  C = 5,   X = 58, Y = 76, Z = 55},
+			["Workplace"]         = {L = 15,  C = 0,   X = 58, Y = 76, Z = 25},
+		}
+
+		local MAP_SHADOW = {
+			["Bank 2"]=true,["Biolab"]=true,["Factory"]=true,["Hospital 3"]=true,
+			["Hotel 2"]=false,["House 2"]=true,["Mansion 2"]=false,["Mil Base"]=true,
+			["Office 3"]=true,["Police Station"]=true,["Research Facility"]=true,["Workplace"]=true,
+		}
+
+		local MAP_GLOBALSHADOW = {
+			["Bank 2"]=false,["Biolab"]=true,["Factory"]=true,["Hospital 3"]=false,
+			["Hotel 2"]=false,["House 2"]=true,["Mansion 2"]=false,["Mil Base"]=true,
+			["Office 3"]=false,["Police Station"]=false,["Research Facility"]=true,["Workplace"]=true,
+		}
+
+		local MAP_KEYWORDS = {
+			["Bank 2"]={"bank"},["Biolab"]={"biolab","bio_lab","bio lab"},["Factory"]={"factory"},
+			["Hospital 3"]={"hospital"},["Hotel 2"]={"hotel"},["House 2"]={"house"},["Mansion 2"]={"mansion"},
+			["Mil Base"]={"milbase","mil_base","mil base","military","mil-base"},["Office 3"]={"office"},
+			["Police Station"]={"police"},["Research Facility"]={"research"},["Workplace"]={"workplace","work place"},
+		}
+
+		local BIOLAB_SETTINGS = {
+			CyanColor = Color3.fromRGB(0, 202, 255),
+			GreenColor = Color3.fromRGB(0, 220, 170),
+			CyanBrightness = 1.4,
+			GreenBrightness = 0.3,
+		}
+
+		local ORIGINAL_SUN_SETTINGS = {
+			Brightness = Lighting.Brightness,
+			ClockTime = Lighting.ClockTime,
+			GeographicLatitude = Lighting.GeographicLatitude,
+			GlobalShadows = Lighting.GlobalShadows,
+			Technology = Lighting.Technology,
+		}
+
+		pcall(function() Lighting.Technology = Enum.Technology.Compatibility end)
+
+		for _, c in ipairs(Lighting:GetChildren()) do
+			if c:IsA("ColorCorrectionEffect") and c.Name == "OldLightRetro" then c:Destroy() end
+			if c:IsA("ColorGradingEffect") and c.Name == "OldLightGrading" then c:Destroy() end
+		end
+
+		local grading = Instance.new("ColorGradingEffect")
+		grading.Name = "OldLightGrading"
+		grading.TonemapperPreset = Enum.TonemapperPreset.Retro
+		grading.Parent = Lighting
+
+		local retro = Instance.new("ColorCorrectionEffect")
+		retro.Name = "OldLightRetro"
+		retro.Saturation = -0.15
+		retro.TintColor = Color3.fromRGB(255, 255, 255)
+		retro.Parent = Lighting
+
+		local whiteI, colorI, sunX, sunY, sunB = 100, 100, 58, 76, 100
+		local currentMapInst, currentMap, currentShadow, currentGlobal = nil, nil, false, false
+		local LightCache = {}
+		local BioLights = {}
+
+		local function isColored(c)
+			local mx = math.max(c.R, c.G, c.B)
+			local mn = math.min(c.R, c.G, c.B)
+			return (mx - mn) > 0.15
+		end
+
+		local function inBiolab(o)
+			local cur = o.Parent
+			while cur and cur ~= Workspace do
+				local n = cur.Name:lower()
+				if (n == "biolab" or n == "bio_lab" or n == "lab")
+				and not n:find("outside") and not n:find("exterior") and not n:find("fora") then
+					return true
+				end
+				cur = cur.Parent
+			end
+			return false
+		end
+
+		local function reg(o)
+			if o:IsA("Light") then
+				if not LightCache[o] then
+					LightCache[o] = {b = o.Brightness, c = o.Color}
+				end
+				if inBiolab(o) and not table.find(BioLights, o) then
+					local col = o.Color
+					local isRed = col.R > 0.6 and col.G < 0.2 and col.B < 0.2
+					if not isRed then
+						table.insert(BioLights, o)
+					end
+				end
+			end
+		end
+
+		for _, o in pairs(Workspace:GetDescendants()) do reg(o) end
+		BR.ogConn = Workspace.DescendantAdded:Connect(reg)
+
+		local function applyAll()
+			for o, data in pairs(LightCache) do
+				if o and o.Parent then
+					if table.find(BioLights, o) then
+						local oc = data.c
+						local isGreen = oc.G > oc.R and oc.G > oc.B
+						local isCyan  = oc.B > oc.R and oc.B > oc.G
+						local isRed   = oc.R > 0.6 and oc.G < 0.2 and oc.B < 0.2
+						if isRed then
+							o.Color = oc
+							o.Brightness = data.b * (whiteI/100)
+						elseif isGreen then
+							o.Color = BIOLAB_SETTINGS.GreenColor
+							o.Brightness = data.b * (colorI/100) * BIOLAB_SETTINGS.GreenBrightness
+						elseif isCyan then
+							o.Color = BIOLAB_SETTINGS.CyanColor
+							o.Brightness = data.b * (colorI/100) * BIOLAB_SETTINGS.CyanBrightness
+						else
+							o.Color = oc
+							o.Brightness = data.b * (whiteI/100)
+						end
+						o.Enabled = true
+					else
+						local f = isColored(data.c) and (colorI/100) or (whiteI/100)
+						o.Color = data.c
+						o.Brightness = data.b * f
+						o.Enabled = f > 0.01
+					end
+				end
+			end
+		end
+
+		local function applySun()
+			Lighting.ClockTime = (sunX/100) * 24
+			Lighting.GeographicLatitude = ((sunY/100) * 160) - 80
+			Lighting.Brightness = ORIGINAL_SUN_SETTINGS.Brightness * (sunB/100)
+		end
+
+		local function applyShadows(en)
+			for _, o in ipairs(Workspace:GetDescendants()) do
+				if o:IsA("BasePart") then
+					local s = o.Size
+					if en then
+						o.CastShadow = not (s.X >= 80 or s.Y >= 80 or s.Z >= 80)
+					else
+						o.CastShadow = false
+					end
+				end
+			end
+		end
+
+		local function getMapInst()
+			for _, o in ipairs(Workspace:GetChildren()) do
+				local cur = o
+				while cur and cur ~= Workspace do
+					local n = cur.Name:lower()
+					for mapName, kws in pairs(MAP_KEYWORDS) do
+						for _, kw in ipairs(kws) do
+							if n == kw or n:find(kw) then
+								return cur, mapName
+							end
+						end
+					end
+					cur = cur.Parent
+				end
+			end
+			return nil, nil
+		end
+
+		local function applyPreset(name)
+			local cfg = MAP_PRESETS[name]
+			if not cfg then return end
+			whiteI = cfg.L
+			colorI = cfg.C
+			sunX = cfg.X
+			sunY = cfg.Y
+			sunB = cfg.Z
+			currentShadow = MAP_SHADOW[name] or false
+			currentGlobal = MAP_GLOBALSHADOW[name] or false
+			applyAll()
+			applySun()
+			applyShadows(currentShadow)
+			Lighting.GlobalShadows = currentGlobal
+		end
+
+		local function checkApply(force)
+			local inst, name = getMapInst()
+			if not inst then return end
+			if (inst ~= currentMapInst) or force then
+				currentMapInst = inst
+				currentMap = name
+				applyPreset(name)
+			end
+		end
+
+		checkApply(true)
+
+		task.spawn(function()
+			local tk = 0
+			while getgenv().OldLightAtivo ~= false do
+				task.wait(1)
+				tk = tk + 1
+				checkApply(false)
+
+				if currentMap then
+					local s = MAP_GLOBALSHADOW[currentMap] or false
+					if Lighting.GlobalShadows ~= s then
+						Lighting.GlobalShadows = s
+					end
+
+					if currentShadow and tk % 5 == 0 then
+						for _, o in ipairs(Workspace:GetDescendants()) do
+							if o:IsA("BasePart") then
+								local sz = o.Size
+								if not (sz.X >= 80 or sz.Y >= 80 or sz.Z >= 80) then
+									if not o.CastShadow then
+										o.CastShadow = true
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end)
+
+		getgenv().OldLightAtivo = true
+	end
+	local function runQualityOG2022_2024()
+		local MAP_PRESETS = {
+			["Bank 2"]            = {L = 45, C = 20, X = 58, Y = 76, Z = 15},
+			["Biolab"]            = {L = 55, C = 15, X = 58, Y = 76, Z = 60},
+			["Factory"]           = {L = 45, C = 100, X = 58, Y = 76, Z = 100},
+			["Hospital 3"]        = {L = 41, C = 0, X = 58, Y = 76, Z = 55},
+			["Hotel 2"]           = {L = 15, C = 13, X = 58, Y = 75, Z = 33},
+			["House 2"]           = {L = 14, C = 66, X = 58, Y = 76, Z = 57},
+			["Mansion 2"]         = {L = 20, C = 0, X = 58, Y = 76, Z = 55},
+			["Mil Base"]          = {L = 10, C = 30, X = 58, Y = 76, Z = 100},
+			["Office 3"]          = {L = 0, C = 0, X = 58, Y = 76, Z = 73},
+			["Police Station"]    = {L = 66, C = 0, X = 58, Y = 76, Z = 12},
+			["Research Facility"] = {L = 30, C = 5, X = 58, Y = 76, Z = 55},
+			["Workplace"]         = {L = 15, C = 0, X = 58, Y = 76, Z = 25},
+		}
+
+		local MAP_SHADOW = {
+			["Bank 2"]=true, ["Biolab"]=true, ["Factory"]=true,
+			["Hospital 3"]=true, ["Hotel 2"]=false, ["House 2"]=true,
+			["Mansion 2"]=false, ["Mil Base"]=true, ["Office 3"]=true,
+			["Police Station"]=true, ["Research Facility"]=true, ["Workplace"]=true,
+		}
+
+		local MAP_GLOBALSHADOW = {
+			["Bank 2"]=false, ["Biolab"]=true, ["Factory"]=true,
+			["Hospital 3"]=false, ["Hotel 2"]=false, ["House 2"]=true,
+			["Mansion 2"]=false, ["Mil Base"]=true, ["Office 3"]=false,
+			["Police Station"]=false, ["Research Facility"]=true, ["Workplace"]=true,
+		}
+
+		local MAP_KEYWORDS = {
+			["Bank 2"]={"bank"},
+			["Biolab"]={"biolab","bio_lab","bio lab"},
+			["Factory"]={"factory"},
+			["Hospital 3"]={"hospital"},
+			["Hotel 2"]={"hotel"},
+			["House 2"]={"house"},
+			["Mansion 2"]={"mansion"},
+			["Mil Base"]={"milbase","mil_base","mil base","military","mil-base"},
+			["Office 3"]={"office"},
+			["Police Station"]={"police"},
+			["Research Facility"]={"research"},
+			["Workplace"]={"workplace","work place"},
+		}
+
+		local BIOLAB_SETTINGS = {
+			CyanColor = Color3.fromRGB(0, 202, 255),
+			GreenColor = Color3.fromRGB(0, 220, 170),
+			CyanBrightness = 1.4,
+			GreenBrightness = 0.3,
+		}
+
+		local ORIGINAL_SUN_SETTINGS = {
+			Brightness = Lighting.Brightness,
+			ClockTime = Lighting.ClockTime,
+			GeographicLatitude = Lighting.GeographicLatitude,
+			GlobalShadows = Lighting.GlobalShadows,
+			Technology = Lighting.Technology,
+		}
+
+		pcall(function() Lighting.Technology = Enum.Technology.Compatibility end)
+
+		for _, c in ipairs(Lighting:GetChildren()) do
+			if c:IsA("ColorCorrectionEffect") and c.Name == "OldLightRetro" then c:Destroy() end
+			if c:IsA("ColorGradingEffect") and c.Name == "OldLightGrading" then c:Destroy() end
+		end
+
+		local grading = Instance.new("ColorGradingEffect")
+		grading.Name = "OldLightGrading"
+		grading.TonemapperPreset = Enum.TonemapperPreset.Retro
+		grading.Parent = Lighting
+
+		local retro = Instance.new("ColorCorrectionEffect")
+		retro.Name = "OldLightRetro"
+		retro.Saturation = -0.15
+		retro.TintColor = Color3.fromRGB(255, 255, 255)
+		retro.Parent = Lighting
+
+		local whiteI, colorI, sunX, sunY, sunB = 100, 100, 58, 76, 100
+		local currentMapInst, currentMap, currentShadow, currentGlobal = nil, nil, false, false
+		local LightCache = {}
+		local BioLights = {}
+
+		local function isColored(c)
+			local mx = math.max(c.R, c.G, c.B)
+			local mn = math.min(c.R, c.G, c.B)
+			return (mx - mn) > 0.15
+		end
+
+		local function inBiolab(o)
+			local cur = o.Parent
+			while cur and cur ~= Workspace do
+				local n = cur.Name:lower()
+				if (n == "biolab" or n == "bio_lab" or n == "lab")
+				and not n:find("outside") and not n:find("exterior") and not n:find("fora") then
+					return true
+				end
+				cur = cur.Parent
+			end
+			return false
+		end
+
+		local function reg(o)
+			if o:IsA("Light") then
+				if not LightCache[o] then
+					LightCache[o] = {b = o.Brightness, c = o.Color}
+				end
+				if inBiolab(o) and not table.find(BioLights, o) then
+					local col = o.Color
+					local isRed = col.R > 0.6 and col.G < 0.2 and col.B < 0.2
+					if not isRed then
+						table.insert(BioLights, o)
+					end
+				end
+			end
+		end
+
+		for _, o in pairs(Workspace:GetDescendants()) do reg(o) end
+		BR.ogConn = Workspace.DescendantAdded:Connect(reg)
+
+		local function applyAll()
+			for o, data in pairs(LightCache) do
+				if o and o.Parent then
+					if table.find(BioLights, o) then
+						local oc = data.c
+						local isGreen = oc.G > oc.R and oc.G > oc.B
+						local isCyan  = oc.B > oc.R and oc.B > oc.G
+						local isRed   = oc.R > 0.6 and oc.G < 0.2 and oc.B < 0.2
+						if isRed then
+							o.Color = oc
+							o.Brightness = data.b * (whiteI/100)
+						elseif isGreen then
+							o.Color = BIOLAB_SETTINGS.GreenColor
+							o.Brightness = data.b * (colorI/100) * BIOLAB_SETTINGS.GreenBrightness
+						elseif isCyan then
+							o.Color = BIOLAB_SETTINGS.CyanColor
+							o.Brightness = data.b * (colorI/100) * BIOLAB_SETTINGS.CyanBrightness
+						else
+							o.Color = oc
+							o.Brightness = data.b * (whiteI/100)
+						end
+						o.Enabled = true
+					else
+						local f = isColored(data.c) and (colorI/100) or (whiteI/100)
+						o.Color = data.c
+						o.Brightness = data.b * f
+						o.Enabled = f > 0.01
+					end
+				end
+			end
+		end
+
+		local function applySun()
+			Lighting.ClockTime = 12
+			Lighting.GeographicLatitude = ((sunY/100) * 160) - 80
+			Lighting.Brightness = ORIGINAL_SUN_SETTINGS.Brightness * (sunB/100)
+		end
+
+		local function applyShadows(en)
+			for _, o in ipairs(Workspace:GetDescendants()) do
+				if o:IsA("BasePart") then
+					local s = o.Size
+					if en then
+						o.CastShadow = not (s.X >= 80 or s.Y >= 80 or s.Z >= 80)
+					else
+						o.CastShadow = false
+					end
+				end
+			end
+		end
+
+		local function getMapInst()
+			for _, o in ipairs(Workspace:GetChildren()) do
+				local cur = o
+				while cur and cur ~= Workspace do
+					local n = cur.Name:lower()
+					for mapName, kws in pairs(MAP_KEYWORDS) do
+						for _, kw in ipairs(kws) do
+							if n == kw or n:find(kw) then
+								return cur, mapName
+							end
+						end
+					end
+					cur = cur.Parent
+				end
+			end
+			return nil, nil
+		end
+
+		local function applyPreset(name)
+			local cfg = MAP_PRESETS[name]
+			if not cfg then return end
+			whiteI = cfg.L
+			colorI = cfg.C
+			sunX = cfg.X
+			sunY = cfg.Y
+			sunB = cfg.Z
+			currentShadow = MAP_SHADOW[name] or false
+			currentGlobal = MAP_GLOBALSHADOW[name] or false
+			applyAll()
+			applySun()
+			applyShadows(currentShadow)
+			Lighting.GlobalShadows = currentGlobal
+		end
+
+		local function checkApply(force)
+			local inst, name = getMapInst()
+			if not inst then return end
+			if (inst ~= currentMapInst) or force then
+				currentMapInst = inst
+				currentMap = name
+				applyPreset(name)
+			end
+		end
+
+		checkApply(true)
+
+		task.spawn(function()
+			local tk = 0
+			while getgenv().OldLightAtivo ~= false do
+				task.wait(1)
+				tk = tk + 1
+				checkApply(false)
+
+				if currentMap then
+					local s = MAP_GLOBALSHADOW[currentMap] or false
+					if Lighting.GlobalShadows ~= s then
+						Lighting.GlobalShadows = s
+					end
+
+					if currentShadow and tk % 5 == 0 then
+						for _, o in ipairs(Workspace:GetDescendants()) do
+							if o:IsA("BasePart") then
+								local sz = o.Size
+								if not (sz.X >= 80 or sz.Y >= 80 or sz.Z >= 80) then
+									if not o.CastShadow then
+										o.CastShadow = true
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end)
+
+		getgenv().OldLightAtivo = true
+	end
+
+	local C = {
+		oOG23 = createOGController("2023 Quality OG", runQualityOG2023),
+		oOG2224 = createOGController("2022-2024 Quality OG", runQualityOG2022_2024),
+	}
+	for k, c in pairs(C) do
+		BR.oldFx[k] = function(on)
+			if on then
+				for k2, c2 in pairs(C) do if k2 ~= k then c2:SetEnabled(false) end end
+			end
+		c:SetEnabled(on and true or false)
+		end
+	end
+end
+BR.ogPort()
+-- Default Backpack: hides the game's own inventory / backpack screens (restored when switched off) and keeps Roblox's backpack enabled
+BR.bagOff = {}
+BR.bagConns = {}
+function BR.defBag(on)
+	local Players = game:GetService("Players")
+	local SG = game:GetService("StarterGui")
+	BR.bagTok = (BR.bagTok or 0) + 1
+	local tok = BR.bagTok
+	for _, c in ipairs(BR.bagConns) do pcall(function() c:Disconnect() end) end
+	BR.bagConns = {}
+	local pgui = Players.LocalPlayer and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if on and pgui then
+		local function hide(g)
+			if not g:IsA("ScreenGui") then return end
+			local n = g.Name:lower()
+			if not (n:find("inventory") or n:find("backpack")) then return end
+			BR.bagOff[g] = true
+			g.Enabled = false
+			table.insert(BR.bagConns, g:GetPropertyChangedSignal("Enabled"):Connect(function()
+				if BR.bagTok == tok and g.Enabled then g.Enabled = false end
+			end))
+		end
+		for _, g in ipairs(pgui:GetChildren()) do hide(g) end
+		table.insert(BR.bagConns, pgui.ChildAdded:Connect(function(g) task.defer(hide, g) end))
+		task.spawn(function()
+			while BR.bagTok == tok do
+				pcall(function() SG:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true) end)
+				task.wait(2)
+			end
+		end)
+	else
+		for g in pairs(BR.bagOff) do
+			if g and g.Parent then pcall(function() g.Enabled = true end) end
+		end
+		BR.bagOff = {}
+	end
+end
+BR.oldFx.defBag = BR.defBag
 function BR.oldPort()
 local Al=game:GetService("Players")
 local Cg=game:GetService("TweenService")
@@ -6099,7 +7005,7 @@ end
 end)
 end
 BR.oldFx.adminPanel=BR.adminPanel
-BR.oldKeys={"oKorblox","oXp","oVoice","oEmote","oBody","oQ20","oQ23","adminPanel","oAnim","oShiftOld","oShift23","oShift24","oVoid","oHot25","oHotTxt","oChat","oSnow","oWater","oCoins","oAngel","oCaelus"}
+BR.oldKeys={"oKorblox","oXp","oVoice","oEmote","oBody","oQ20","defBag","oQ23","oVoiceW","oVoiceG","oOG23","oOG2224","adminPanel","oAnim","oShiftOld","oShift23","oShift24","oVoid","oHot25","oHotTxt","oChat","oSnow","oWater","oCoins","oAngel","oCaelus"}
 function BR.old2020(on)
 local L=game:GetService("Lighting")
 local WS=game:GetService("Workspace")
@@ -6735,6 +7641,7 @@ local Ja={
 {group="Interface"},
 {custom="theme"},
 {key="moveUi",name="Move Menu & Button",desc=""},
+{key="defBag",name="Default Backpack (hide the game's inventory UI)",desc="UI only, does not change the tool limit",onChange=function(v) BR.oldFx.defBag(v) end},
 {group="MM2"},
 {key="broom",name="Broom / Sleigh Fly",desc="",onChange=function(v) BR.enable(v) end},
 {custom="broomSpeed"},
@@ -6813,25 +7720,33 @@ local Ja={
 {custom="hdrAmt"},
 {group="Old MM2 Look  (new)"},
 {key="oKorblox",name="Korblox Leg (right)",desc="",onChange=function(v) BR.oldFx.oKorblox(v) end},
-{key="oXp",name="2023 XP Position",desc="",onChange=function(v) BR.oldFx.oXp(v) end},
-{key="oVoice",name="Voice Chat Bubble",desc="",onChange=function(v) BR.oldFx.oVoice(v) end},
-{key="oEmote",name="Emotes Tool",desc="",onChange=function(v) BR.oldFx.oEmote(v) end},
 {key="oBody",name="Old R15 Body",desc="",onChange=function(v) BR.oldFx.oBody(v) end},
-{key="oQ20",name="2020 Quality",desc="",onChange=function(v) BR.oldFx.oQ20(v) end},
-{key="oQ23",name="2023 Quality",desc="",onChange=function(v) BR.oldFx.oQ23(v) end},
 {key="oAnim",name="Old Animation (retargeting off)",desc="",onChange=function(v) BR.oldFx.oAnim(v) end},
+{key="oXp",name="2023 XP Position",desc="",onChange=function(v) BR.oldFx.oXp(v) end},
+{key="oHot25",name="Hot Bar 2025",desc="",onChange=function(v) BR.oldFx.oHot25(v) end},
+{key="oHotTxt",name="Hot Bar Text",desc="",onChange=function(v) BR.oldFx.oHotTxt(v) end},
+{group="Bubbles & Voice"},
+{key="oVoice",name="Voice Chat Bubble (2024)",desc="",onChange=function(v) BR.oldFx.oVoice(v) end},
+{key="oVoiceW",name="Voice 2023 Bubble (white)",desc="use one bubble only",onChange=function(v) BR.oldFx.oVoiceW(v) end},
+{key="oVoiceG",name="Voice 2023 Bubble (gray)",desc="use one bubble only",onChange=function(v) BR.oldFx.oVoiceG(v) end},
+{key="oChat",name="Old Chat Bubbles",desc="",onChange=function(v) BR.oldFx.oChat(v) end},
+{key="oEmote",name="Emotes Tool",desc="",onChange=function(v) BR.oldFx.oEmote(v) end},
+{group="Old Shift"},
 {key="oShiftOld",name="Old Shift (camera offset)",desc="",onChange=function(v) BR.oldFx.oShiftOld(v) end},
 {key="oShift23",name="2023 Shift (no auto scaling)",desc="",onChange=function(v) BR.oldFx.oShift23(v) end},
 {key="oShift24",name="2024 Shift",desc="",onChange=function(v) BR.oldFx.oShift24(v) end},
-{key="oVoid",name="Anti Void",desc="",onChange=function(v) BR.oldFx.oVoid(v) end},
-{key="oHot25",name="Hot Bar 2025",desc="",onChange=function(v) BR.oldFx.oHot25(v) end},
-{key="oHotTxt",name="Hot Bar Text",desc="",onChange=function(v) BR.oldFx.oHotTxt(v) end},
-{key="oChat",name="Old Chat Bubbles",desc="",onChange=function(v) BR.oldFx.oChat(v) end},
+{group="Old Quality  (use one)"},
+{key="oQ20",name="2020 Quality",desc="",onChange=function(v) BR.oldFx.oQ20(v) end},
+{key="oQ23",name="2023 Quality",desc="",onChange=function(v) BR.oldFx.oQ23(v) end},
+{key="oOG23",name="Quality OG 2023 (per map)",desc="",onChange=function(v) BR.oldFx.oOG23(v) end},
+{key="oOG2224",name="Quality OG 2022-2024 (per map)",desc="",onChange=function(v) BR.oldFx.oOG2224(v) end},
+{key="oAngel",name="Old Quality: Angel",desc="",onChange=function(v) BR.oldFx.oAngel(v) end},
+{key="oCaelus",name="Quality: Caelus",desc="",onChange=function(v) BR.oldFx.oCaelus(v) end},
+{group="Local Items"},
 {key="oSnow",name="Snowball Toy (only you see)",desc="",onChange=function(v) BR.oldFx.oSnow(v) end},
 {key="oWater",name="Water Balloon (only you see)",desc="",onChange=function(v) BR.oldFx.oWater(v) end},
 {key="oCoins",name="Coin Generator (visual)",desc="",onChange=function(v) BR.oldFx.oCoins(v) end},
-{key="oAngel",name="Old Quality: Angel",desc="",onChange=function(v) BR.oldFx.oAngel(v) end},
-{key="oCaelus",name="Quality: Caelus",desc="",onChange=function(v) BR.oldFx.oCaelus(v) end},
+{key="oVoid",name="Anti Void",desc="",onChange=function(v) BR.oldFx.oVoid(v) end},
 {group="Admin Panel  (new)"},
 {key="adminPanel",name="Admin Panel + Icon",desc="",onChange=function(v) BR.adminPanel(v) end},
 {group="Animations"},
