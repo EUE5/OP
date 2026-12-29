@@ -300,6 +300,7 @@ oBody=false,
 oQ20=false,
 oQ23=false,
 defBag=false,
+gsGrip=false,
 oVoiceW=false,
 oVoiceG=false,
 oOG23=false,
@@ -5630,6 +5631,383 @@ function BR.defBag(on)
 	end
 end
 BR.oldFx.defBag = BR.defBag
+function BR.gsGripMake()
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+
+local systemEnabled = true
+local TARGET_TOOL_KEYWORDS = {
+	"Gun",
+}
+local ONLY_LOCK_GINGERSCOPE_TO_BODY = true
+
+local DEFAULT_POS = Vector3.new(0.08, -0.05, -0.00)
+local DEFAULT_DEG = Vector3.new(-5, 0, 5)
+
+local savedDefaultGrips = {}
+local lockGingerscopeToBody = true
+local onlyWhenGingerscopeEquipped = true
+
+local ARM_PARTS = {
+	"RightUpperArm",
+	"RightLowerArm",
+	"RightHand",
+	"LeftUpperArm",
+	"LeftLowerArm",
+	"LeftHand",
+}
+
+local JOINT_NAME_HINTS = {
+	RightUpperArm = { "RightShoulder" },
+	RightLowerArm = { "RightElbow" },
+	RightHand = { "RightWrist" },
+	LeftUpperArm = { "LeftShoulder" },
+	LeftLowerArm = { "LeftElbow" },
+	LeftHand = { "LeftWrist" },
+}
+
+local armOffsets = {
+	RightUpperArm = { pos = Vector3.new(-0.30, -0.10, -0.05), deg = Vector3.new(0, 25, 0) },
+	RightLowerArm = { pos = Vector3.new(0, 0, 0), deg = Vector3.new(-20, -10, 0) },
+	RightHand     = { pos = Vector3.new(0, 0, 0), deg = Vector3.new(5, -5, 0) },
+	LeftUpperArm  = { pos = Vector3.new(0, -0.25, -0.40), deg = Vector3.new(-5, -20, 15) },
+	LeftLowerArm  = { pos = Vector3.new(0, 0, 0), deg = Vector3.new(0, 0, 0) },
+	LeftHand      = { pos = Vector3.new(0, 0, 0), deg = Vector3.new(0, 0, 0) },
+}
+
+local warnedMissingJoint = {}
+local baseConstraintCFrames = {}
+
+local pinnedScopeBodyOffset = nil
+local trackedScopeTool = nil
+local originalGripC1 = nil
+local trackedGripWeld = nil
+local wasEquippedLastFrame = false
+local isCapturingPose = false
+local captureToken = 0
+
+local function isTargetTool(tool)
+	local lowerName = string.lower(tool.Name)
+	for _, keyword in ipairs(TARGET_TOOL_KEYWORDS) do
+		if string.find(lowerName, string.lower(keyword), 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isExactGingerscope(tool)
+	return string.find(string.lower(tool.Name), "gingerscope", 1, true) ~= nil
+end
+
+local function getCustomOffset()
+	return CFrame.new(DEFAULT_POS) * CFrame.Angles(
+		math.rad(DEFAULT_DEG.X),
+		math.rad(DEFAULT_DEG.Y),
+		math.rad(DEFAULT_DEG.Z)
+	)
+end
+
+local function findArmJoint(character, partName)
+	local targetPart = character:FindFirstChild(partName)
+	if targetPart and targetPart:IsA("BasePart") then
+		for _, desc in ipairs(character:GetDescendants()) do
+			if (desc:IsA("Motor6D") or desc:IsA("AnimationConstraint")) and desc.Part1 == targetPart then
+				return desc
+			end
+		end
+	end
+
+	local hints = JOINT_NAME_HINTS[partName]
+	if hints then
+		for _, hintName in ipairs(hints) do
+			local joint = character:FindFirstChild(hintName, true)
+			if joint and (joint:IsA("Motor6D") or joint:IsA("AnimationConstraint")) then
+				return joint
+			end
+		end
+	end
+
+	return nil
+end
+
+local function applyOffsetToJoint(joint, offsetCf)
+	if joint:IsA("Motor6D") then
+		joint.Transform = joint.Transform * offsetCf
+	elseif joint:IsA("AnimationConstraint") then
+		local att0 = joint.Attachment0
+		if att0 then
+			if not baseConstraintCFrames[joint] then
+				baseConstraintCFrames[joint] = att0.CFrame
+			end
+			att0.CFrame = baseConstraintCFrames[joint] * offsetCf
+		end
+	end
+end
+
+local function resetArmJointsToDefault(character)
+	for _, partName in ipairs(ARM_PARTS) do
+		local joint = findArmJoint(character, partName)
+		if joint then
+			if joint:IsA("Motor6D") then
+				joint.Transform = CFrame.identity
+			elseif joint:IsA("AnimationConstraint") then
+				local att0 = joint.Attachment0
+				if att0 and baseConstraintCFrames[joint] then
+					att0.CFrame = baseConstraintCFrames[joint]
+				end
+			end
+		end
+	end
+end
+
+local function restoreAllToolGrips()
+	for tool, baseGrip in pairs(savedDefaultGrips) do
+		if tool and tool.Parent then
+			tool.Grip = baseGrip
+		end
+	end
+end
+
+local function restoreOriginalGripWeld()
+	if trackedGripWeld and trackedGripWeld.Parent and originalGripC1 then
+		trackedGripWeld.C1 = originalGripC1
+	end
+	trackedGripWeld = nil
+	originalGripC1 = nil
+end
+
+local function getBodyAnchorPart(character)
+	return character:FindFirstChild("UpperTorso")
+		or character:FindFirstChild("Torso")
+		or character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getEquippedScopeTool(character)
+	for _, child in ipairs(character:GetChildren()) do
+		if child:IsA("Tool") and isTargetTool(child) then
+			local handle = child:FindFirstChild("Handle")
+			local part = (handle and handle:IsA("BasePart") and handle)
+				or child:FindFirstChildWhichIsA("BasePart", true)
+
+			if part then
+				return child, part
+			end
+		end
+	end
+
+	return nil, nil
+end
+
+local function captureTargetPose(forceOverwrite)
+	if not systemEnabled then return end
+	local character = player.Character
+	if not character then return end
+
+	local bodyPart = getBodyAnchorPart(character)
+	local tool, scopePart = getEquippedScopeTool(character)
+	if not (bodyPart and tool and scopePart) then return end
+	if ONLY_LOCK_GINGERSCOPE_TO_BODY and not isExactGingerscope(tool) then return end
+
+	if forceOverwrite or pinnedScopeBodyOffset == nil or trackedScopeTool ~= tool then
+		captureToken += 1
+		local myToken = captureToken
+		isCapturingPose = true
+		restoreOriginalGripWeld()
+
+		local rightHand = character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm")
+		local elapsed = 0
+		while elapsed < 0.55 do
+			local grip = rightHand and rightHand:FindFirstChild("RightGrip")
+			if grip and grip:IsA("Weld") and elapsed >= 0.45 then
+				break
+			end
+			elapsed += task.wait(0.05)
+		end
+
+		if captureToken ~= myToken or not systemEnabled then
+			isCapturingPose = false
+			return
+		end
+
+		bodyPart = getBodyAnchorPart(character)
+		tool, scopePart = getEquippedScopeTool(character)
+		if bodyPart and tool and scopePart and tool.Parent == character then
+			trackedScopeTool = tool
+			pinnedScopeBodyOffset = bodyPart.CFrame:ToObjectSpace(scopePart.CFrame)
+		end
+		isCapturingPose = false
+	end
+end
+
+local function holdGingerscopeWithBody(character, tool, scopePart)
+	if not systemEnabled or isCapturingPose or not lockGingerscopeToBody then
+		return
+	end
+	if ONLY_LOCK_GINGERSCOPE_TO_BODY and not isExactGingerscope(tool) then
+		return
+	end
+
+	local bodyPart = getBodyAnchorPart(character)
+	if not bodyPart then return end
+
+	if tool ~= trackedScopeTool or not pinnedScopeBodyOffset then
+		task.defer(function()
+			captureTargetPose(false)
+		end)
+		return
+	end
+
+	local desiredWorldCFrame = bodyPart.CFrame * pinnedScopeBodyOffset
+	local rightHand = character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm")
+	local rightGrip = rightHand and rightHand:FindFirstChild("RightGrip")
+
+	if rightHand and rightGrip and rightGrip.Part0 == rightHand and rightGrip.Part1 == scopePart then
+		if trackedGripWeld ~= rightGrip then
+			trackedGripWeld = rightGrip
+			originalGripC1 = rightGrip.C1
+		end
+		rightGrip.C1 = desiredWorldCFrame:Inverse() * rightHand.CFrame * rightGrip.C0
+	else
+		scopePart.CFrame = desiredWorldCFrame
+	end
+end
+
+local function applyCustomGripIfNeeded(tool)
+	if not systemEnabled or not isTargetTool(tool) then return end
+	if not savedDefaultGrips[tool] then
+		savedDefaultGrips[tool] = tool.Grip
+	end
+	tool.Grip = savedDefaultGrips[tool] * getCustomOffset()
+end
+
+local function disableSystemState()
+	captureToken += 1
+	isCapturingPose = false
+	wasEquippedLastFrame = false
+	pinnedScopeBodyOffset = nil
+	trackedScopeTool = nil
+	restoreOriginalGripWeld()
+	restoreAllToolGrips()
+	if player.Character then
+		resetArmJointsToDefault(player.Character)
+	end
+end
+
+local function stepArmOverride()
+	if not systemEnabled then return end
+	local character = player.Character
+	if not character then return end
+
+	local equippedTool, scopePart = getEquippedScopeTool(character)
+	local isEquipped = (equippedTool ~= nil and scopePart ~= nil)
+
+	if isEquipped and not wasEquippedLastFrame then
+		if equippedTool then
+			applyCustomGripIfNeeded(equippedTool)
+		end
+		task.defer(function()
+			captureTargetPose(true)
+		end)
+	elseif not isEquipped and wasEquippedLastFrame then
+		captureToken += 1
+		isCapturingPose = false
+		restoreOriginalGripWeld()
+		pinnedScopeBodyOffset = nil
+		trackedScopeTool = nil
+		resetArmJointsToDefault(character)
+	end
+	wasEquippedLastFrame = isEquipped
+
+	local shouldMoveArms = not onlyWhenGingerscopeEquipped or isEquipped
+
+	if shouldMoveArms then
+		for _, partName in ipairs(ARM_PARTS) do
+			local data = armOffsets[partName]
+			if data and (data.pos ~= Vector3.zero or data.deg ~= Vector3.zero) then
+				local joint = findArmJoint(character, partName)
+				if joint then
+					local offsetCf = CFrame.new(data.pos) * CFrame.Angles(
+						math.rad(data.deg.X),
+						math.rad(data.deg.Y),
+						math.rad(data.deg.Z)
+					)
+					applyOffsetToJoint(joint, offsetCf)
+				elseif not warnedMissingJoint[partName] then
+					warnedMissingJoint[partName] = true
+					warn("[Arm Override] No Motor6D or AnimationConstraint found for " .. partName)
+				end
+			end
+		end
+	elseif not isEquipped and onlyWhenGingerscopeEquipped then
+		for joint, baseCf in pairs(baseConstraintCFrames) do
+			if joint.Parent and joint.Attachment0 then
+				joint.Attachment0.CFrame = baseCf
+			end
+		end
+	end
+
+	if isEquipped and equippedTool and scopePart then
+		holdGingerscopeWithBody(character, equippedTool, scopePart)
+	end
+end
+
+local conns = {}
+local api = {}
+function api.start()
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	conns = {}
+	systemEnabled = true
+	conns[1] = UserInputService.InputBegan:Connect(function(input, _gameProcessed)
+		if input.KeyCode == Enum.KeyCode.X then
+			local ctrl = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+			local shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+			if ctrl and not shift then
+				systemEnabled = not systemEnabled
+				if systemEnabled then
+					local char = player.Character
+					local tool = char and getEquippedScopeTool(char)
+					if tool then
+						applyCustomGripIfNeeded(tool)
+					end
+					task.defer(function()
+						captureTargetPose(true)
+					end)
+				else
+					disableSystemState()
+				end
+			end
+		end
+	end)
+	task.defer(function()
+		local char = player.Character
+		local tool = char and getEquippedScopeTool(char)
+		if tool and systemEnabled then
+			applyCustomGripIfNeeded(tool)
+		else
+			captureTargetPose(true)
+		end
+	end)
+	conns[2] = RunService.PostSimulation:Connect(stepArmOverride)
+end
+function api.stop()
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	conns = {}
+	systemEnabled = false
+	disableSystemState()
+end
+return api
+end
+BR.oldFx.gsGrip = function(on)
+	if on then
+		if not BR.gsApi then BR.gsApi = BR.gsGripMake() end
+		BR.gsApi.start()
+	elseif BR.gsApi then
+		BR.gsApi.stop()
+	end
+end
 function BR.oldPort()
 local Al=game:GetService("Players")
 local Cg=game:GetService("TweenService")
@@ -7005,7 +7383,7 @@ end
 end)
 end
 BR.oldFx.adminPanel=BR.adminPanel
-BR.oldKeys={"oKorblox","oXp","oVoice","oEmote","oBody","oQ20","defBag","oQ23","oVoiceW","oVoiceG","oOG23","oOG2224","adminPanel","oAnim","oShiftOld","oShift23","oShift24","oVoid","oHot25","oHotTxt","oChat","oSnow","oWater","oCoins","oAngel","oCaelus"}
+BR.oldKeys={"oKorblox","oXp","oVoice","oEmote","oBody","oQ20","defBag","gsGrip","oQ23","oVoiceW","oVoiceG","oOG23","oOG2224","adminPanel","oAnim","oShiftOld","oShift23","oShift24","oVoid","oHot25","oHotTxt","oChat","oSnow","oWater","oCoins","oAngel","oCaelus"}
 function BR.old2020(on)
 local L=game:GetService("Lighting")
 local WS=game:GetService("Workspace")
@@ -7641,7 +8019,6 @@ local Ja={
 {group="Interface"},
 {custom="theme"},
 {key="moveUi",name="Move Menu & Button",desc=""},
-{key="defBag",name="Default Backpack (hide the game's inventory UI)",desc="UI only, does not change the tool limit",onChange=function(v) BR.oldFx.defBag(v) end},
 {group="MM2"},
 {key="broom",name="Broom / Sleigh Fly",desc="",onChange=function(v) BR.enable(v) end},
 {custom="broomSpeed"},
@@ -7725,6 +8102,9 @@ local Ja={
 {key="oXp",name="2023 XP Position",desc="",onChange=function(v) BR.oldFx.oXp(v) end},
 {key="oHot25",name="Hot Bar 2025",desc="",onChange=function(v) BR.oldFx.oHot25(v) end},
 {key="oHotTxt",name="Hot Bar Text",desc="",onChange=function(v) BR.oldFx.oHotTxt(v) end},
+{group="Old Gun & Bag"},
+{key="gsGrip",name="Old GS Grip (Ctrl+X on/off)",desc="gun grip + arm pose",onChange=function(v) BR.oldFx.gsGrip(v) end},
+{key="defBag",name="Default Backpack",desc="hides the game inventory UI",onChange=function(v) BR.oldFx.defBag(v) end},
 {group="Bubbles & Voice"},
 {key="oVoice",name="Voice Chat Bubble (2024)",desc="",onChange=function(v) BR.oldFx.oVoice(v) end},
 {key="oVoiceW",name="Voice 2023 Bubble (white)",desc="use one bubble only",onChange=function(v) BR.oldFx.oVoiceW(v) end},
