@@ -5617,10 +5617,26 @@ function BR.defBag(on)
 		end
 		for _, g in ipairs(pgui:GetChildren()) do hide(g) end
 		table.insert(BR.bagConns, pgui.ChildAdded:Connect(function(g) task.defer(hide, g) end))
+		local function en() pcall(function() SG:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true) end) end
+		en()
+		local last, cnt = 0, 0
+		table.insert(BR.bagConns, SG.CoreGuiChangedSignal:Connect(function(t, e)
+			if BR.bagTok ~= tok or e then return end
+			if t ~= Enum.CoreGuiType.Backpack and t ~= Enum.CoreGuiType.All then return end
+			local now = os.clock()
+			if now - last > 1 then last = now cnt = 0 end
+			cnt += 1
+			if cnt > 20 then return end
+			task.defer(en)
+		end))
+		table.insert(BR.bagConns, Players.LocalPlayer.CharacterAdded:Connect(function()
+			task.wait(0.5)
+			if BR.bagTok == tok then en() end
+		end))
 		task.spawn(function()
 			while BR.bagTok == tok do
-				pcall(function() SG:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true) end)
-				task.wait(2)
+				task.wait(0.5)
+				en()
 			end
 		end)
 	else
@@ -8016,18 +8032,25 @@ local Ja={
 {key="displays",name="Shop Displays",desc=""},
 {key="allowBombs",name="Allow Bomb Items",desc="",onChange=function() pcall(CD) end},
 {key="strict",name="Exact Skin Match",desc=""},
+{group="Gun Animation"},
+{key="reloadSkip",name="Skip Gun Animations",desc=""},
+{key="gunSound",name="Gun Sound",desc=""},
+{custom="shotSnd"},
+{key="noRetarget",name="Disable Retargeting",desc="",onChange=function() CV() end},
 {group="Interface"},
 {custom="theme"},
 {key="moveUi",name="Move Menu & Button",desc=""},
-{group="MM2"},
-{key="broom",name="Broom / Sleigh Fly",desc="",onChange=function(v) BR.enable(v) end},
-{custom="broomSpeed"},
-{custom="sleighSpeed"},
-{custom="toys"},
+{group="Display"},
+{custom="menuSize"},
 {group="Extras  (new)"},
 {custom="fonts"},
 {custom="fontSize"},
 {custom="extra"},
+{group="Profiles"},
+{custom="profiles"},
+{group="Screen Capture"},
+{key="screenshot",name="Screenshot Mode",desc="",onChange=function(v) Bd(v) end},
+{custom="shotTime"},
 {group="Custom Sky & GUI"},
 {custom="sky"},
 {custom="skins"},
@@ -8042,11 +8065,11 @@ local Ja={
 {group="Rendering"},
 {key="fastRefresh",name="Fast Refresh",desc=""},
 {key="beamLock",name="Beam Color Lock",desc=""},
-{group="Animation"},
-{key="reloadSkip",name="Skip Gun Animations",desc=""},
-{key="gunSound",name="Gun Sound",desc=""},
-{custom="shotSnd"},
-{key="noRetarget",name="Disable Retargeting",desc="",onChange=function() CV() end},
+{group="Quality"},
+{key="antilag",name="Anti-lag (low graphics)",desc="",onChange=function(v) task.spawn(BR.antilag,v) end},
+{key="old2020",name="Old Graphics 2022-2023",desc="",onChange=function(v) BR.old2020(v) end},
+{key="hdr",name="HDR+ Graphics",desc="",onChange=function(v) BR.hdr(v) end},
+{custom="hdrAmt"},
 {group="Camera"},
 {key="oldShiftlock",name="Old Shiftlock",desc=""},
 {key="mouseSync",name="Shift Lock: Mouse Sync (button / mouse / Shift key)",desc=""},
@@ -8065,8 +8088,6 @@ local Ja={
 {key="headless",name="Headless",desc="",onChange=function() Bc() end},
 {key="shader",name="Shader",desc="",onChange=function() Ap() end},
 {custom="shader"},
-{group="Display"},
-{custom="menuSize"},
 {group="Help & Fun"},
 {custom="guide"},
 {custom="log"},
@@ -8075,8 +8096,6 @@ local Ja={
 {key="sakura",name="Sakura Petals",desc="",onChange=function(v) BR.sakura(v) end},
 {custom="sakuraAmt"},
 {key="trail",name="Sparkle Trail",desc=""},
-{group="Profiles"},
-{custom="profiles"},
 {group="Fun"},
 {key="rainbow",name="Rainbow Look",desc=""},
 {custom="rainbowSpeed"},
@@ -8084,17 +8103,18 @@ local Ja={
 {custom="photo"},
 {custom="gear"},
 {custom="wear"},
+{group="MM2"},
+{key="broom",name="Broom / Sleigh Fly",desc="",onChange=function(v) BR.enable(v) end},
+{custom="broomSpeed"},
+{custom="sleighSpeed"},
+{custom="toys"},
 {group="Character"},
-{key="antilag",name="Anti-lag (low graphics)",desc="",onChange=function(v) task.spawn(BR.antilag,v) end},
 {key="spin",name="Spin",desc="",onChange=function(v) BR.spinSet(v) end},
+{custom="spinSpeed"},
 {key="flickBtn",name="Flick button (camera turn)",desc="",onChange=function(v) BR.flickBtn(v) end},
 {key="flickJump",name="Flick when I jump",desc="",onChange=function(v) end},
 {key="flickMove",name="Move Flick button (off = locked)",desc="",onChange=function(v) BR.flickRefresh() end},
 {custom="flickSet"},
-{custom="spinSpeed"},
-{key="old2020",name="Old Graphics 2022-2023",desc="",onChange=function(v) BR.old2020(v) end},
-{key="hdr",name="HDR+ Graphics",desc="",onChange=function(v) BR.hdr(v) end},
-{custom="hdrAmt"},
 {group="Old MM2 Look  (new)"},
 {key="oKorblox",name="Korblox Leg (right)",desc="",onChange=function(v) BR.oldFx.oKorblox(v) end},
 {key="oBody",name="Old R15 Body",desc="",onChange=function(v) BR.oldFx.oBody(v) end},
@@ -8132,9 +8152,6 @@ local Ja={
 {group="Animations"},
 {custom="anim"},
 {custom="danger"},
-{group="Screen Capture"},
-{key="screenshot",name="Screenshot Mode",desc="",onChange=function(v) Bd(v) end},
-{custom="shotTime"},
 }
 W.toggles={}
 BR.secs={}
