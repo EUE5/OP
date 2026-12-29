@@ -5593,58 +5593,41 @@ function BR.ogPort()
 	end
 end
 BR.ogPort()
--- Default Backpack: hides the game's own inventory / backpack screens (restored when switched off) and keeps Roblox's backpack enabled
-BR.bagOff = {}
-BR.bagConns = {}
+-- Default Backpack: the user's script, run while the button is on
 function BR.defBag(on)
-	local Players = game:GetService("Players")
-	local SG = game:GetService("StarterGui")
 	BR.bagTok = (BR.bagTok or 0) + 1
 	local tok = BR.bagTok
-	for _, c in ipairs(BR.bagConns) do pcall(function() c:Disconnect() end) end
-	BR.bagConns = {}
-	local pgui = Players.LocalPlayer and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
-	if on and pgui then
-		local function hide(g)
-			if not g:IsA("ScreenGui") then return end
-			local n = g.Name:lower()
-			if not (n:find("inventory") or n:find("backpack")) then return end
-			BR.bagOff[g] = true
-			g.Enabled = false
-			table.insert(BR.bagConns, g:GetPropertyChangedSignal("Enabled"):Connect(function()
-				if BR.bagTok == tok and g.Enabled then g.Enabled = false end
-			end))
-		end
-		for _, g in ipairs(pgui:GetChildren()) do hide(g) end
-		table.insert(BR.bagConns, pgui.ChildAdded:Connect(function(g) task.defer(hide, g) end))
-		local function en() pcall(function() SG:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true) end) end
-		en()
-		local last, cnt = 0, 0
-		table.insert(BR.bagConns, SG.CoreGuiChangedSignal:Connect(function(t, e)
-			if BR.bagTok ~= tok or e then return end
-			if t ~= Enum.CoreGuiType.Backpack and t ~= Enum.CoreGuiType.All then return end
-			local now = os.clock()
-			if now - last > 1 then last = now cnt = 0 end
-			cnt += 1
-			if cnt > 20 then return end
-			task.defer(en)
-		end))
-		table.insert(BR.bagConns, Players.LocalPlayer.CharacterAdded:Connect(function()
-			task.wait(0.5)
-			if BR.bagTok == tok then en() end
-		end))
-		task.spawn(function()
-			while BR.bagTok == tok do
-				task.wait(0.5)
-				en()
+	if not on then return end
+	task.spawn(function()
+		local StarterGui = game:GetService("StarterGui")
+		local Players = game:GetService("Players")
+		local player = Players.LocalPlayer
+		local playerGui = player:WaitForChild("PlayerGui")
+
+		-- Remove interfaces personalizadas de inventário
+		local function removerInventario()
+			for _, gui in ipairs(playerGui:GetChildren()) do
+				local nome = gui.Name:lower()
+
+				if nome:find("inventory") or nome:find("backpack") then
+					gui:Destroy()
+				end
 			end
-		end)
-	else
-		for g in pairs(BR.bagOff) do
-			if g and g.Parent then pcall(function() g.Enabled = true end) end
 		end
-		BR.bagOff = {}
-	end
+
+		-- Ativa a mochila padrão
+		local function ativarMochila()
+			pcall(function()
+				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
+			end)
+		end
+
+		while BR.bagTok == tok do
+			removerInventario()
+			ativarMochila()
+			task.wait(1)
+		end
+	end)
 end
 BR.oldFx.defBag = BR.defBag
 function BR.gsGripMake()
@@ -8067,11 +8050,9 @@ local Ja={
 {key="beamLock",name="Beam Color Lock",desc=""},
 {group="Quality"},
 {key="antilag",name="Anti-lag (low graphics)",desc="",onChange=function(v) task.spawn(BR.antilag,v) end},
-{key="old2020",name="Old Graphics 2022-2023",desc="",onChange=function(v) BR.old2020(v) end},
 {key="hdr",name="HDR+ Graphics",desc="",onChange=function(v) BR.hdr(v) end},
 {custom="hdrAmt"},
 {group="Camera"},
-{key="oldShiftlock",name="Old Shiftlock",desc=""},
 {key="mouseSync",name="Shift Lock: Mouse Sync (button / mouse / Shift key)",desc=""},
 {key="slCur",name="Shift Lock Cursor",desc="",onChange=function(v) task.defer(BR.slApply) end},
 {custom="slCursor"},
@@ -8124,7 +8105,7 @@ local Ja={
 {key="oHotTxt",name="Hot Bar Text",desc="",onChange=function(v) BR.oldFx.oHotTxt(v) end},
 {group="Old Gun & Bag"},
 {key="gsGrip",name="Old GS Grip (Ctrl+X on/off)",desc="gun grip + arm pose",onChange=function(v) BR.oldFx.gsGrip(v) end},
-{key="defBag",name="Default Backpack",desc="hides the game inventory UI",onChange=function(v) BR.oldFx.defBag(v) end},
+{key="defBag",name="Default Backpack",desc="",onChange=function(v) BR.oldFx.defBag(v) end},
 {group="Bubbles & Voice"},
 {key="oVoice",name="Voice Chat Bubble (2024)",desc="",onChange=function(v) BR.oldFx.oVoice(v) end},
 {key="oVoiceW",name="Voice 2023 Bubble (white)",desc="use one bubble only",onChange=function(v) BR.oldFx.oVoiceW(v) end},
@@ -8132,10 +8113,12 @@ local Ja={
 {key="oChat",name="Old Chat Bubbles",desc="",onChange=function(v) BR.oldFx.oChat(v) end},
 {key="oEmote",name="Emotes Tool",desc="",onChange=function(v) BR.oldFx.oEmote(v) end},
 {group="Old Shift"},
+{key="oldShiftlock",name="Old Shiftlock",desc=""},
 {key="oShiftOld",name="Old Shift (camera offset)",desc="",onChange=function(v) BR.oldFx.oShiftOld(v) end},
 {key="oShift23",name="2023 Shift (no auto scaling)",desc="",onChange=function(v) BR.oldFx.oShift23(v) end},
 {key="oShift24",name="2024 Shift",desc="",onChange=function(v) BR.oldFx.oShift24(v) end},
 {group="Old Quality  (use one)"},
+{key="old2020",name="Old Graphics 2022-2023",desc="",onChange=function(v) BR.old2020(v) end},
 {key="oQ20",name="2020 Quality",desc="",onChange=function(v) BR.oldFx.oQ20(v) end},
 {key="oQ23",name="2023 Quality",desc="",onChange=function(v) BR.oldFx.oQ23(v) end},
 {key="oOG23",name="Quality OG 2023 (per map)",desc="",onChange=function(v) BR.oldFx.oOG23(v) end},
