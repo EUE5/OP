@@ -8081,7 +8081,7 @@ local Ja={
 {group="Display"},
 {custom="menuSize"},
 {group="Controller"},
-{key="padOn",name="Controller Support",desc="Menu: panel  Up: hide  Right: toys  L2: shift"},
+{key="padOn",name="Controller Support",desc="View: panel  Up: hide  Right: toys  L2: shift"},
 {key="padTurn",name="Controller Turn Speed",desc="",onChange=function(v) BR.padTurn(v) end},
 {custom="padSpeed"},
 {key="padCur",name="Controller Cursor (centre)",desc="uses your cursor preset",onChange=function(v) BR.padCur(v) end},
@@ -9149,7 +9149,7 @@ function BR.padInit()
 		end)
 	end
 
-	-- Menu button (three lines): tap = Admin Panel, hold = this menu
+	-- View button (two screens): tap = Admin Panel, hold = this menu
 	local t0=0
 	CAS:BindActionAtPriority("FluxPadMenu",function(_,st)
 		if not SET.padOn then return Enum.ContextActionResult.Pass end
@@ -9166,7 +9166,7 @@ function BR.padInit()
 			end
 		end
 		return Enum.ContextActionResult.Sink
-	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonStart)
+	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonSelect)
 
 	-- B closes the Admin Panel while it is open
 	CAS:BindActionAtPriority("FluxPadB",function(_,st)
