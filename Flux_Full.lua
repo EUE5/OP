@@ -301,6 +301,10 @@ oQ20=false,
 oQ23=false,
 defBag=false,
 gsGrip=false,
+padOn=true,
+padTurn=false,
+padCur=false,
+padSpeed=1,
 oVoiceW=false,
 oVoiceG=false,
 oOG23=false,
@@ -2100,6 +2104,8 @@ Kz.Size=UD(f,0,1,0)
 HT.Position=UD(f,0,.5,0)
 val.Text=fmt and fmt(v) or string.format("%.2f",v)
 end
+BR.padSl=BR.padSl or {}
+BR.padSl[hit]={lo,hi,get,set,DE}
 DD(hit,function(pos)
 local f=math.clamp((pos.X - Ah.AbsolutePosition.X)/math.max(Ah.AbsoluteSize.X,1),0,1)
 set(lo+(hi - lo)*f)
@@ -3475,7 +3481,7 @@ pcall(Ag,e.inst,ok and d or Ak(nil))
 end
 end
 pcall(BR.restoreAll,true)
-pcall(BR.snow,false) pcall(BR.sakura,false) pcall(BR.xmasFx,false) pcall(BR.photo,false) pcall(BR.spinSet,false) pcall(BR.flickBtn,false) pcall(BR.antilag,false) pcall(BR.hdr,false) pcall(BR.fog,false) pcall(BR.old2020,false) for _,k in ipairs(BR.oldKeys) do pcall(BR.oldFx[k],false) end pcall(BR.animReset)
+if BR.padStop then pcall(BR.padStop) end pcall(BR.snow,false) pcall(BR.sakura,false) pcall(BR.xmasFx,false) pcall(BR.photo,false) pcall(BR.spinSet,false) pcall(BR.flickBtn,false) pcall(BR.antilag,false) pcall(BR.hdr,false) pcall(BR.fog,false) pcall(BR.old2020,false) for _,k in ipairs(BR.oldKeys) do pcall(BR.oldFx[k],false) end pcall(BR.animReset)
 local LJ={}
 for _,k in ipairs({"headless","shader","fpsBoost","noRetarget","antiFling","broom","crosshair","stats","oldShiftlock","fov","trail"}) do
 LJ[k]=SET[k]
@@ -4482,6 +4488,14 @@ BB(r,8,"Spin speed",1,100,function() return SET.spinSpeed end,function(v)
 SET.spinSpeed=math.floor(v+0.5)
 AA()
 end,function(v) return tostring(math.floor(v+0.5)) end)
+end
+function AN.padSpeed(U)
+local r=new("Frame",{BackgroundColor3=E.field,Size=UD(1,0,0,46),LayoutOrder=U,Parent=O})
+I(r,8) M(r)
+BB(r,8,"Turn speed",0.3,3,function() return tonumber(SET.padSpeed) or 1 end,function(v)
+SET.padSpeed=math.floor(v*20+0.5)/20
+AA()
+end,function(v) return string.format("%.2fx",v) end)
 end
 BR.oc={}
 function BR.ocClear(k)
@@ -6757,6 +6771,7 @@ if BR.adm then
 for _,c in ipairs(BR.adm.conns) do pcall(function() c:Disconnect() end) end
 pcall(function() BR.adm.screen:Destroy() end)
 BR.adm=nil
+BR.admPad=nil
 end
 if not on then return end
 local DJ={}
@@ -7297,6 +7312,30 @@ GB()
 end
 end
 end)
+local GSv=game:GetService("GuiService")
+local function padClose()
+Fb()
+pcall(function()
+local s=GSv.SelectedObject
+if s and s:IsDescendantOf(Ao) then GSv.SelectedObject=nil end
+end)
+end
+BR.admPad={
+toggle=function()
+Ek()
+if DC.Visible then
+task.defer(function()
+pcall(function() GSv.SelectedObject=DC:FindFirstChild("gun") or DC:FindFirstChildWhichIsA("GuiButton") end)
+end)
+else
+padClose()
+end
+end,
+close=padClose,
+open=function() return DC.Visible or AT.Visible end,
+slotOpen=function() return AT.Visible end,
+slot=function(d) Cw(d) end,
+}
 local AQ=game:GetService("HttpService")
 local Bb=46
 local EW="AdminPanelIcon.json"
@@ -8025,6 +8064,11 @@ local Ja={
 {key="moveUi",name="Move Menu & Button",desc=""},
 {group="Display"},
 {custom="menuSize"},
+{group="Controller"},
+{key="padOn",name="Controller Support",desc="View: Admin Panel / hold: menu"},
+{key="padTurn",name="Controller Turn Speed",desc="",onChange=function(v) BR.padTurn(v) end},
+{custom="padSpeed"},
+{key="padCur",name="Controller Cursor (centre)",desc="uses your cursor preset",onChange=function(v) BR.padCur(v) end},
 {group="Extras  (new)"},
 {custom="fonts"},
 {custom="fontSize"},
@@ -8978,6 +9022,184 @@ IQ.Visible=false
 if Fj then Fj:Disconnect() Fj=nil end
 end
 local function Jh() if As.Visible then HL() else Bv() end end
+BR.toggleMenu=Jh
+function BR.padInit()
+	local UIS2=game:GetService("UserInputService")
+	local GS=game:GetService("GuiService")
+	local CAS=game:GetService("ContextActionService")
+	local RS=game:GetService("RunService")
+	local function padLast()
+		return UIS2:GetLastInputType().Name:sub(1,7)=="Gamepad"
+	end
+	BR.padLast=padLast
+
+	-- controller turn speed: scales the camera script's own stick rotation
+	function BR.padTurn(on)
+		if BR.padCI and BR.padOrig then pcall(function() BR.padCI.getRotation=BR.padOrig end) end
+		BR.padCI,BR.padOrig=nil,nil
+		BR.padTurnTok=(BR.padTurnTok or 0)+1
+		local tok=BR.padTurnTok
+		if not on then return end
+		task.spawn(function()
+			local ok,CI=pcall(function()
+				local ps=game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts",10)
+				local pm=ps:WaitForChild("PlayerModule",10)
+				return require(pm:WaitForChild("CameraModule",10):WaitForChild("CameraInput",10))
+			end)
+			if tok~=BR.padTurnTok then return end
+			if not ok or type(CI)~="table" or type(CI.getRotation)~="function" then
+				BR.log("Controller turn speed: camera module not found")
+				return
+			end
+			local orig=CI.getRotation
+			BR.padCI,BR.padOrig=CI,orig
+			CI.getRotation=function(...)
+				local r=orig(...)
+				if SET.padTurn and typeof(r)=="Vector2" and padLast() then
+					return r*(tonumber(SET.padSpeed) or 1)
+				end
+				return r
+			end
+		end)
+	end
+
+	-- controller cursor: your cursor preset drawn at the centre of the screen
+	function BR.padCur(on)
+		BR.padCurTok=(BR.padCurTok or 0)+1
+		if BR.padCurC then pcall(function() BR.padCurC:Disconnect() end) BR.padCurC=nil end
+		if BR.padCurG then pcall(function() BR.padCurG:Destroy() end) BR.padCurG=nil end
+		if BR.padMI~=nil then pcall(function() UIS2.MouseIconEnabled=BR.padMI end) BR.padMI=nil end
+		if not on then return end
+		local sg=Instance.new("ScreenGui")
+		sg.Name="FluxPadCursor"
+		sg.ResetOnSpawn=false
+		sg.IgnoreGuiInset=true
+		sg.DisplayOrder=150
+		sg.Parent=Av
+		local img=Instance.new("ImageLabel")
+		img.BackgroundTransparency=1
+		img.AnchorPoint=Vector2.new(.5,.5)
+		img.Position=UDim2.fromScale(.5,.5)
+		img.ScaleType=Enum.ScaleType.Fit
+		img.Visible=false
+		img.Parent=sg
+		local dot=Instance.new("Frame")
+		dot.AnchorPoint=Vector2.new(.5,.5)
+		dot.Position=UDim2.fromScale(.5,.5)
+		dot.Size=UDim2.fromOffset(8,8)
+		dot.BackgroundColor3=Color3.new(1,1,1)
+		dot.BorderSizePixel=0
+		dot.Parent=sg
+		local c=Instance.new("UICorner") c.CornerRadius=UDim.new(1,0) c.Parent=dot
+		local s=Instance.new("UIStroke") s.Color=Color3.new(0,0,0) s.Transparency=0.3 s.Parent=dot
+		BR.padCurG=sg
+		local t=0
+		BR.padCurC=RS.Heartbeat:Connect(function(dt)
+			t=t+dt
+			if t<0.1 then return end
+			t=0
+			local show=padLast() and GS.SelectedObject==nil and not As.Visible and not (BR.admPad and BR.admPad.open())
+			sg.Enabled=show
+			if show then
+				local id=DB.d.slId
+				if id and id~="" then
+					if not id:find("://") then id="rbxassetid://" .. id end
+					local sz=tonumber(DB.d.slSize) or 40
+					img.Image=id
+					img.Size=UDim2.fromOffset(sz,sz)
+					img.Visible=sz>0
+					dot.Visible=false
+				else
+					img.Visible=false
+					dot.Visible=true
+				end
+				if BR.padMI==nil then BR.padMI=UIS2.MouseIconEnabled end
+				UIS2.MouseIconEnabled=false
+			elseif BR.padMI~=nil then
+				UIS2.MouseIconEnabled=BR.padMI
+				BR.padMI=nil
+			end
+		end)
+	end
+
+	-- put the controller selection on the first button of the menu
+	function BR.padFocus()
+		pcall(function()
+			for _,d in ipairs((BR.liqBar or gui):GetDescendants()) do
+				if d:IsA("GuiButton") and d.Visible then GS.SelectedObject=d return end
+			end
+		end)
+	end
+
+	-- View button: tap = Admin Panel, hold = this menu
+	local t0=0
+	CAS:BindActionAtPriority("FluxPadView",function(_,st)
+		if not SET.padOn then return Enum.ContextActionResult.Pass end
+		if st==Enum.UserInputState.Begin then
+			t0=os.clock()
+		elseif st==Enum.UserInputState.End then
+			if os.clock()-t0>=0.6 then
+				pcall(BR.toggleMenu)
+				task.defer(function()
+					if As.Visible then BR.padFocus() else pcall(function() GS.SelectedObject=nil end) end
+				end)
+			elseif BR.admPad then
+				pcall(BR.admPad.toggle)
+			end
+		end
+		return Enum.ContextActionResult.Sink
+	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonSelect)
+
+	-- B closes the Admin Panel while it is open
+	CAS:BindActionAtPriority("FluxPadB",function(_,st)
+		local a=BR.admPad
+		if not (SET.padOn and a and a.open()) then return Enum.ContextActionResult.Pass end
+		if st==Enum.UserInputState.Begin then pcall(a.close) end
+		return Enum.ContextActionResult.Sink
+	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonB)
+
+	-- L1 / R1 switch the name slot while the name box is open
+	CAS:BindActionAtPriority("FluxPadSlot",function(_,st,io)
+		local a=BR.admPad
+		if not (SET.padOn and a and a.slotOpen()) then return Enum.ContextActionResult.Pass end
+		if st==Enum.UserInputState.Begin then pcall(a.slot,io.KeyCode==Enum.KeyCode.ButtonR1 and 1 or -1) end
+		return Enum.ContextActionResult.Sink
+	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonL1,Enum.KeyCode.ButtonR1)
+
+	-- D-pad left / right changes the slider that is selected
+	UIS2.InputBegan:Connect(function(i)
+		if not SET.padOn then return end
+		local k=i.KeyCode
+		if k~=Enum.KeyCode.DPadLeft and k~=Enum.KeyCode.DPadRight then return end
+		local sel=GS.SelectedObject
+		local e=sel and BR.padSl and BR.padSl[sel]
+		if not e then return end
+		local function step()
+			local d=(e[2]-e[1])*0.05*(k==Enum.KeyCode.DPadRight and 1 or -1)
+			e[4](math.clamp(e[3]()+d,e[1],e[2]))
+			e[5]()
+		end
+		step()
+		task.spawn(function()
+			task.wait(0.35)
+			while UIS2:IsGamepadButtonDown(i.UserInputType,k) and GS.SelectedObject==sel do
+				step()
+				task.wait(0.08)
+			end
+		end)
+	end)
+
+	function BR.padStop()
+		pcall(BR.padTurn,false)
+		pcall(BR.padCur,false)
+		for _,n in ipairs({"FluxPadView","FluxPadB","FluxPadSlot"}) do
+			pcall(function() CAS:UnbindAction(n) end)
+		end
+	end
+	if SET.padTurn then BR.padTurn(true) end
+	if SET.padCur then BR.padCur(true) end
+end
+BR.padInit()
 Iu.MouseButton1Click:Connect(HL)
 G_.MouseButton1Click:Connect(function()
 if BR.moved then BR.moved=false return end
@@ -9160,7 +9382,7 @@ end)
 UIS.InputBegan:Connect(function(i,gp)
 if i.KeyCode==BI.OpenKey and not UIS:GetFocusedTextBox() then Jh() return end
 if not As.Visible or UIS:GetFocusedTextBox() then return end
-if i.KeyCode==Enum.KeyCode.ButtonB then HL()
+if i.KeyCode==Enum.KeyCode.ButtonB then HL() pcall(function() game:GetService("GuiService").SelectedObject=nil end)
 elseif i.KeyCode==Enum.KeyCode.ButtonR1 then Bh(AC.cooldown+0.5)
 elseif i.KeyCode==Enum.KeyCode.ButtonL1 then Bh(AC.cooldown - 0.5)
 elseif i.KeyCode==Enum.KeyCode.ButtonX then
