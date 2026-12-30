@@ -2577,13 +2577,7 @@ SET.sleighSpeed=math.floor(v+0.5)
 AA()
 end,function(v) return tostring(math.floor(v+0.5)) end)
 end
-function AN.toys(U)
-local r=new("Frame",{BackgroundColor3=E.field,Size=UD(1,0,0,56),LayoutOrder=U,Parent=O})
-I(r,8) M(r)
-J(r,"Map Toys menu",{Position=Uq(12,8),Size=UD(1,-150,0,20),TextSize=14})
-J(r,"Show / hide Toys window",{Position=Uq(12,29),Size=UD(1,-150,0,18),Color=E.dim,TextSize=11})
-local b=btn(r,"Toggle",{Size=Uq(78,30),Position=UD(1,-90,.5,-15)})
-b.MouseButton1Click:Connect(function()
+function BR.toysToggle()
 local n=0
 for _,d in ipairs(Av:GetDescendants()) do
 if not d:IsDescendantOf(gui) and d.Name:lower():find("toy") then
@@ -2592,7 +2586,14 @@ elseif d:IsA("Frame") or d:IsA("ScrollingFrame") then d.Visible=not d.Visible n=
 end
 end
 K.Text=n>0 and ("Toys menu toggled (" .. n .. ")") or "No Toys menu found in this game"
-end)
+end
+function AN.toys(U)
+local r=new("Frame",{BackgroundColor3=E.field,Size=UD(1,0,0,56),LayoutOrder=U,Parent=O})
+I(r,8) M(r)
+J(r,"Map Toys menu",{Position=Uq(12,8),Size=UD(1,-150,0,20),TextSize=14})
+J(r,"Show / hide Toys window",{Position=Uq(12,29),Size=UD(1,-150,0,18),Color=E.dim,TextSize=11})
+local b=btn(r,"Toggle",{Size=Uq(78,30),Position=UD(1,-90,.5,-15)})
+b.MouseButton1Click:Connect(function() BR.toysToggle() end)
 end
 BR.F={obj={},orig=setmetatable({},{__mode="k"}),hook={},list={"bubble-cute-bubble-cute.ttf","cute-cat.otf","funny-cute.ttf","Milkyway_DEMO.ttf","Mochi_Boom_DEMO.ttf","PORKYS_.TTF","Qilka-Bold_copy.otf","Sniglet-ExtraBold.otf","Starborn.ttf","SuperChiby-BL62V.ttf","BoldodemoRegular-Wp6wE.otf"}}
 function BR.fontApply(i)
@@ -8065,7 +8066,7 @@ local Ja={
 {group="Display"},
 {custom="menuSize"},
 {group="Controller"},
-{key="padOn",name="Controller Support",desc="View: Admin Panel / hold: menu"},
+{key="padOn",name="Controller Support",desc="Menu: panel  Up: hide  Right: toys  L2: shift"},
 {key="padTurn",name="Controller Turn Speed",desc="",onChange=function(v) BR.padTurn(v) end},
 {custom="padSpeed"},
 {key="padCur",name="Controller Cursor (centre)",desc="uses your cursor preset",onChange=function(v) BR.padCur(v) end},
@@ -9098,7 +9099,7 @@ function BR.padInit()
 			t=t+dt
 			if t<0.1 then return end
 			t=0
-			local show=padLast() and GS.SelectedObject==nil and not As.Visible and not (BR.admPad and BR.admPad.open())
+			local show=padLast() and GS.SelectedObject==nil and not SET.screenshot and not As.Visible and not (BR.admPad and BR.admPad.open())
 			sg.Enabled=show
 			if show then
 				local id=DB.d.slId
@@ -9131,9 +9132,9 @@ function BR.padInit()
 		end)
 	end
 
-	-- View button: tap = Admin Panel, hold = this menu
+	-- Menu button (three lines): tap = Admin Panel, hold = this menu
 	local t0=0
-	CAS:BindActionAtPriority("FluxPadView",function(_,st)
+	CAS:BindActionAtPriority("FluxPadMenu",function(_,st)
 		if not SET.padOn then return Enum.ContextActionResult.Pass end
 		if st==Enum.UserInputState.Begin then
 			t0=os.clock()
@@ -9148,7 +9149,7 @@ function BR.padInit()
 			end
 		end
 		return Enum.ContextActionResult.Sink
-	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonSelect)
+	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonStart)
 
 	-- B closes the Admin Panel while it is open
 	CAS:BindActionAtPriority("FluxPadB",function(_,st)
@@ -9189,10 +9190,48 @@ function BR.padInit()
 		end)
 	end)
 
+	-- shift lock from the controller: L2 (left trigger)
+	function BR.padShift()
+		local ok=pcall(function()
+			local ps=game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts",3)
+			local cams=require(ps:WaitForChild("PlayerModule",3)):GetCameras()
+			local m=cams and cams.activeMouseLockController
+			if not (m and m.OnMouseLockToggled) then error("no mouse lock controller") end
+			m:OnMouseLockToggled()
+		end)
+		if not ok then
+			pcall(function()
+				local ugs=UserSettings():GetService("UserGameSettings")
+				ugs.RotationType=(ugs.RotationType==Enum.RotationType.CameraRelative) and Enum.RotationType.MovementRelative or Enum.RotationType.CameraRelative
+			end)
+		end
+	end
+	CAS:BindActionAtPriority("FluxPadShift",function(_,st)
+		if not SET.padOn then return Enum.ContextActionResult.Pass end
+		if st==Enum.UserInputState.Begin then task.spawn(BR.padShift) end
+		return Enum.ContextActionResult.Sink
+	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonL2)
+
+	-- D-pad up: hide / show everything (screenshot mode), D-pad right: Toys menu
+	-- (when a menu button is selected the D-pad keeps moving the selection)
+	CAS:BindActionAtPriority("FluxPadDpad",function(_,st,io)
+		if not SET.padOn then return Enum.ContextActionResult.Pass end
+		local hidden=SET.screenshot
+		if not hidden and (As.Visible or GS.SelectedObject~=nil) then return Enum.ContextActionResult.Pass end
+		if st==Enum.UserInputState.Begin then
+			if io.KeyCode==Enum.KeyCode.DPadUp then
+				pcall(Bd,not hidden)
+			elseif io.KeyCode==Enum.KeyCode.DPadRight and not hidden then
+				pcall(BR.toysToggle)
+			end
+		end
+		return Enum.ContextActionResult.Sink
+	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.DPadUp,Enum.KeyCode.DPadRight)
+
 	function BR.padStop()
 		pcall(BR.padTurn,false)
 		pcall(BR.padCur,false)
-		for _,n in ipairs({"FluxPadView","FluxPadB","FluxPadSlot"}) do
+		for _,n in ipairs({"FluxPadMenu","FluxPadB","FluxPadSlot","FluxPadDpad","FluxPadShift"}) do
 			pcall(function() CAS:UnbindAction(n) end)
 		end
 	end
