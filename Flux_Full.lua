@@ -305,6 +305,9 @@ padOn=true,
 padTurn=false,
 padCur=false,
 padSpeed=1,
+padCam=true,
+padCamY=1.5,
+padCamZ=3,
 oVoiceW=false,
 oVoiceG=false,
 oOG23=false,
@@ -1412,7 +1415,7 @@ local AD=C.Character
 local hum=AD and AD:FindFirstChildOfClass("Humanoid")
 if not hum then return end
 if SET.oldShiftlock then
-hum.CameraOffset=BR.slRel() and GJ or Vector3.zero
+hum.CameraOffset=BR.slRel() and (BR.padOff and BR.padOff() or GJ) or Vector3.zero
 Br=true
 elseif Br then
 hum.CameraOffset=Vector3.zero
@@ -4489,6 +4492,18 @@ BB(r,8,"Spin speed",1,100,function() return SET.spinSpeed end,function(v)
 SET.spinSpeed=math.floor(v+0.5)
 AA()
 end,function(v) return tostring(math.floor(v+0.5)) end)
+end
+function AN.padCamSet(U)
+local r=new("Frame",{BackgroundColor3=E.field,Size=UD(1,0,0,84),LayoutOrder=U,Parent=O})
+I(r,8) M(r)
+BB(r,8,"Height",0,5,function() return tonumber(SET.padCamY) or 1.5 end,function(v)
+SET.padCamY=math.floor(v*10+0.5)/10
+AA()
+end,function(v) return string.format("%.1f",v) end)
+BB(r,44,"Distance",0,12,function() return tonumber(SET.padCamZ) or 3 end,function(v)
+SET.padCamZ=math.floor(v*10+0.5)/10
+AA()
+end,function(v) return string.format("%.1f",v) end)
 end
 function AN.padSpeed(U)
 local r=new("Frame",{BackgroundColor3=E.field,Size=UD(1,0,0,46),LayoutOrder=U,Parent=O})
@@ -8070,6 +8085,8 @@ local Ja={
 {key="padTurn",name="Controller Turn Speed",desc="",onChange=function(v) BR.padTurn(v) end},
 {custom="padSpeed"},
 {key="padCur",name="Controller Cursor (centre)",desc="uses your cursor preset",onChange=function(v) BR.padCur(v) end},
+{key="padCam",name="Controller Shift Lock Camera",desc="centred, higher, farther"},
+{custom="padCamSet"},
 {group="Extras  (new)"},
 {custom="fonts"},
 {custom="fontSize"},
@@ -9213,22 +9230,45 @@ function BR.padInit()
 	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.ButtonL2)
 
 	-- D-pad up: hide / show everything (screenshot mode), D-pad right: Toys menu
-	-- (when a menu button is selected the D-pad keeps moving the selection)
+	-- (while the Flux window or the Admin Panel is open the D-pad moves the selection)
 	CAS:BindActionAtPriority("FluxPadDpad",function(_,st,io)
 		if not SET.padOn then return Enum.ContextActionResult.Pass end
 		local hidden=SET.screenshot
-		if not hidden and (As.Visible or GS.SelectedObject~=nil) then return Enum.ContextActionResult.Pass end
+		if not hidden and ((As.Visible and gui.Enabled) or (BR.admPad and BR.admPad.open())) then return Enum.ContextActionResult.Pass end
 		if st==Enum.UserInputState.Begin then
 			if io.KeyCode==Enum.KeyCode.DPadUp then
+				BR.log("Controller: hide everything " .. (hidden and "OFF" or "ON"))
 				pcall(Bd,not hidden)
 			elseif io.KeyCode==Enum.KeyCode.DPadRight and not hidden then
+				BR.log("Controller: Toys menu")
 				pcall(BR.toysToggle)
 			end
 		end
 		return Enum.ContextActionResult.Sink
 	end,false,Enum.ContextActionPriority.High.Value,Enum.KeyCode.DPadUp,Enum.KeyCode.DPadRight)
 
+	-- controller shift lock camera: centred, higher and farther from the body
+	function BR.padOff()
+		if SET.padOn and SET.padCam and padLast() then
+			return Vector3.new(0,tonumber(SET.padCamY) or 1.5,tonumber(SET.padCamZ) or 3)
+		end
+	end
+	RS:BindToRenderStep("FluxPadCam",Enum.RenderPriority.Camera.Value+1,function()
+		local ch=game:GetService("Players").LocalPlayer.Character
+		local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+		if not hum then return end
+		local want=BR.slRel() and BR.padOff()
+		if want then
+			BR.padCamSet=true
+			hum.CameraOffset=want
+		elseif BR.padCamSet then
+			BR.padCamSet=false
+			if not SET.oldShiftlock then hum.CameraOffset=Vector3.zero end
+		end
+	end)
+
 	function BR.padStop()
+		pcall(function() RS:UnbindFromRenderStep("FluxPadCam") end)
 		pcall(BR.padTurn,false)
 		pcall(BR.padCur,false)
 		for _,n in ipairs({"FluxPadMenu","FluxPadB","FluxPadSlot","FluxPadDpad","FluxPadShift"}) do
